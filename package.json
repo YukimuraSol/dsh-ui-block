@@ -7,7 +7,8 @@
     "client.js",
     "cordis.patch.yml",
     "README.md",
-    "extension/"
+    "extension/",
+    "extension-capture/"
   ],
   "description": "Page block + element chip: render a ::dsh-ui <name> [res=WxH]:: line's ui-blocks file in a sandboxed canvas, and render an element\u00ab...\u00bb token as a composer chip that serializes back to the token verbatim.",
   "license": "MIT",
