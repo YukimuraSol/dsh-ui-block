@@ -3288,7 +3288,16 @@ export function apply(ctx, config) {
         throw new Error(READ_TOOL + ': this profile composes no web server / connection service, so the live app page cannot be opened for a faithful screenshot. The block itself is written and fine — do NOT retry this tool here; the user\'s Web UI renders the reference line normally.')
       }
       const body = await readBlockBody(blockName)
-      const baseUrl = connection.authenticatedUrl('http://127.0.0.1:' + String(webServer.port))
+      const rawBaseUrl = 'http://127.0.0.1:' + String(webServer.port)
+      let baseUrl = rawBaseUrl
+      if (typeof connection?.authenticatedUrl === 'function') {
+        baseUrl = connection.authenticatedUrl(rawBaseUrl)
+      } else {
+        const entries = []
+        ctx.emit('webserver/entry-url', rawBaseUrl, entries)
+        const hit = entries.find(e => typeof e?.url === 'string' && e.url.length > 0)
+        if (hit) baseUrl = hit.url
+      }
       // width/height are CANVAS geometry (the draft is laid out at that size, so
       // media queries re-evaluate) — not a PNG downscale. Omitting both keeps the
       // historical 1440x900 shot.
