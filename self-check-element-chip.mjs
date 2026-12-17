@@ -318,4 +318,26 @@ assert.equal(P.extensionSubjectMatch({ kind: 'bundle', pkg: { name: 'dsh-ui-bloc
 // The guard must be the component's first statement, or the filter is decorative.
 assert.ok(source.includes('function ExtensionSettingsCard(props) {\n      if (!extensionSubjectMatch('), 'the card guards on the subject before it renders anything');
 
+// -- 15. the shadow bubble preserves third-party user actions ----------------
+assert.ok(
+  source.includes('entry.component = ElementChipUserBubble'),
+  'the shipped user entry is wrapped in place so its child declarations are preserved'
+);
+assert.ok(
+  !source.includes("'conversation.chat.user-actions': { kind: 'list', scope: 'session' }"),
+  'the element bubble does not redeclare the host child seat'
+);
+assert.ok(
+  source.includes("props.renderSlot('conversation.chat.user-actions', { messageId: data.messageId })"),
+  'durable user messages render the host user-actions slot'
+);
+assert.ok(
+  source.includes('react.createElement(HistoryActions, { text: parts.text, time: data.time, t: t, extraActions: userActions })'),
+  'the rendered slot is forwarded as extraActions'
+);
+assert.ok(
+  source.includes('        props.extraActions\n      );'),
+  'HistoryActions appends extension actions after the copy button'
+);
+
 console.log('dsh-ui-block element-chip self-check: all assertions passed');

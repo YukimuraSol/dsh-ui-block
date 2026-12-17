@@ -578,10 +578,8 @@ window.__ModuleLoader__.load({
      * text/time/clock/className). Reproduced because shadowing the user
      * renderer also shadows this row.
      *
-     * The rewind plugin's button is NOT reproduced: it is portaled into this
-     * row at runtime (dsh-rewind-plugin/lib/client.js:1019-1025 takes the last
-     * non-rewind button's parentElement), so it keeps working as long as a
-     * button sits here - which is why the copy button must not be dropped.
+     * Extension actions arrive through the same extraActions seat as the
+     * shipped MessageIconActions. The host appends them after the copy button.
      * @param props - message text, event time, translate seat.
      * @returns the action row.
      */
@@ -614,7 +612,8 @@ window.__ModuleLoader__.load({
             'aria-label': label,
             onClick: onCopy
           }, react.createElement(copied ? P.IconCheckOutlineRegular : P.IconCopyOutlineRegular, {}))
-        )
+        ),
+        props.extraActions
       );
     }
     /** One attachment in the message's attachment row: image gallery or file card. */
@@ -739,27 +738,31 @@ window.__ModuleLoader__.load({
         stackChildren.push(react.createElement('div', { key: 'refs', className: ELEMENT_CSS.referenceSummary },
           t('message.referenceSummary', { labels: referenceLabels.join(t('message.referenceSeparator')) })));
       }
+      var userActions = props.node.kind === 'user' && data.messageId !== undefined && typeof props.renderSlot === 'function'
+        ? props.renderSlot('conversation.chat.user-actions', { messageId: data.messageId })
+        : null;
       return react.createElement('div', { className: ELEMENT_CSS.userRow, 'data-element-chip-bubble': 'history' },
         react.createElement('div', { className: ELEMENT_CSS.userStack }, stackChildren),
-        react.createElement(HistoryActions, { text: parts.text, time: data.time, t: t })
+        react.createElement(HistoryActions, { text: parts.text, time: data.time, t: t, extraActions: userActions })
       );
     }
     /**
-     * Wire the shadowing entry. Registered at priority -1: the slot ledger keeps
-     * one winner per cell and the LOWEST priority renders
-     * (dsh-client-ui-slots/lib/index.js:278-293, dsh-client-ui-renderer/lib/
-     * client.js:1154), so this entry takes the cell from ui-chat's own priority-0
-     * registration without touching any upstream file.
+     * Wrap the shipped user registration in place. Keeping the original entry
+     * preserves its user.before/user-actions child declarations and therefore
+     * supplies renderSlot to the replacement bubble without redeclaring slots.
      * @param ctx - client root context.
      */
     function registerHistoryRenderer(ctx) {
       ctx.slots.inject('conversation.chat.node', function () {
-        return ctx.slots.register({
-          name: 'conversation.chat.node',
-          key: 'user',
-          priority: -1,
-          locale: CHAT_NS
-        }, ElementChipUserBubble);
+        var entry = ctx.slots.entries('conversation.chat.node').find(function (candidate) {
+          return candidate.options.key === 'user' && (candidate.options.priority === undefined || candidate.options.priority === 0);
+        });
+        if (!entry) return;
+        var original = entry.component;
+        entry.component = ElementChipUserBubble;
+        return function () {
+          if (entry.component === ElementChipUserBubble) entry.component = original;
+        };
       });
     }
 
