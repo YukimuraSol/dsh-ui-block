@@ -318,26 +318,72 @@ assert.equal(P.extensionSubjectMatch({ kind: 'bundle', pkg: { name: 'dsh-ui-bloc
 // The guard must be the component's first statement, or the filter is decorative.
 assert.ok(source.includes('function ExtensionSettingsCard(props) {\n      if (!extensionSubjectMatch('), 'the card guards on the subject before it renders anything');
 
-// -- 15. the shadow bubble preserves third-party user actions ----------------
+// -- 15. user bubble preserves native renderer & user-actions on DSH 0.3+ ----
+// Mutating the shipped `conversation.chat.node/user` entry in place breaks
+// SlotCore's abdication fallback (any render error wipes out ALL user bubbles)
+// and bypasses native UserMessageBubble / loadImage / user-actions. When
+// `uiConversation.userText` exists, `conversation.chat.node/user` must stay
+// completely untouched while `conversation.user.text.node` chips element tokens.
 assert.ok(
-  source.includes('entry.component = ElementChipUserBubble'),
-  'the shipped user entry is wrapped in place so its child declarations are preserved'
+  !source.includes('entry.component = ElementChipUserBubble'),
+  'must never mutate the shipped conversation.chat.node/user entry in place'
 );
 assert.ok(
-  !source.includes("'conversation.chat.user-actions': { kind: 'list', scope: 'session' }"),
-  'the element bubble does not redeclare the host child seat'
+  source.includes('if (!userTextRegistered)'),
+  'history shadow renderer is only a fallback when uiConversation.userText is unavailable'
 );
-assert.ok(
-  source.includes("props.renderSlot('conversation.chat.user-actions', { messageId: data.messageId })"),
-  'durable user messages render the host user-actions slot'
-);
-assert.ok(
-  source.includes('react.createElement(HistoryActions, { text: parts.text, time: data.time, t: t, extraActions: userActions })'),
-  'the rendered slot is forwarded as extraActions'
-);
-assert.ok(
-  source.includes('        props.extraActions\n      );'),
-  'HistoryActions appends extension actions after the copy button'
-);
+
+{
+  // Behavioral check: with uiConversation.userText present, apply() registers
+  // the userText rule + conversation.user.text.node/element and NEVER touches
+  // conversation.chat.node.
+  const injectedSlots = [];
+  const registeredSlots = [];
+  const registeredRules = [];
+  const fakeCtx = {
+    get: (name) => {
+      if (name === 'inputTriggers') return { registerSource: () => () => {} };
+      if (name === 'uiConversation') return { userText: { register: (rule) => { registeredRules.push(rule); return () => {}; } } };
+      return undefined;
+    },
+    effect: (fn) => { fn(); },
+    slots: {
+      inject: (slotName, fn) => { injectedSlots.push(slotName); fn(); },
+      register: (opts, comp) => { registeredSlots.push({ opts, comp }); return () => {}; }
+    }
+  };
+  P.applyElementChip(fakeCtx);
+  assert.equal(registeredRules.length, 1, 'registers one userText rule');
+  assert.equal(registeredRules[0].id, 'element', 'userText rule id is element');
+  assert.ok(
+    registeredSlots.some((r) => r.opts.name === 'conversation.user.text.node' && r.opts.key === 'element'),
+    'registers element renderer on conversation.user.text.node'
+  );
+  assert.ok(
+    !injectedSlots.includes('conversation.chat.node'),
+    'does NOT inject or shadow conversation.chat.node when uiConversation.userText is available'
+  );
+  assert.ok(
+    !registeredSlots.some((r) => r.opts.name === 'conversation.chat.node'),
+    'does NOT register on conversation.chat.node when uiConversation.userText is available'
+  );
+
+  // Legacy fallback check: without uiConversation.userText, falls back to
+  // priority -1 shadow registration (still never mutating entry.component).
+  const legacyRegistered = [];
+  const legacyCtx = {
+    get: (name) => name === 'inputTriggers' ? { registerSource: () => () => {} } : undefined,
+    effect: (fn) => { fn(); },
+    slots: {
+      inject: (_slotName, fn) => { fn(); },
+      register: (opts, comp) => { legacyRegistered.push({ opts, comp }); return () => {}; }
+    }
+  };
+  P.applyElementChip(legacyCtx);
+  assert.ok(
+    legacyRegistered.some((r) => r.opts.name === 'conversation.chat.node' && r.opts.key === 'user' && r.opts.priority === -1),
+    'falls back to priority -1 shadow registration only when uiConversation.userText is absent'
+  );
+}
 
 console.log('dsh-ui-block element-chip self-check: all assertions passed');

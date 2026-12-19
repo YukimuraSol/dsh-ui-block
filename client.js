@@ -747,22 +747,22 @@ window.__ModuleLoader__.load({
       );
     }
     /**
-     * Wrap the shipped user registration in place. Keeping the original entry
-     * preserves its user.before/user-actions child declarations and therefore
-     * supplies renderSlot to the replacement bubble without redeclaring slots.
+     * Legacy fallback for older hosts without `uiConversation.userText`:
+     * shadow the shipped `user` entry at priority -1 so if anything throws,
+     * SlotCore abdicates only this entry and falls back to the shipped priority 0
+     * renderer instead of leaving the session with no user bubble renderer.
+     * On DSH 0.3.0+, `registerUserTextRule` handles all user bubbles through
+     * `conversation.user.text` and this fallback is never called.
      * @param ctx - client root context.
      */
     function registerHistoryRenderer(ctx) {
       ctx.slots.inject('conversation.chat.node', function () {
-        var entry = ctx.slots.entries('conversation.chat.node').find(function (candidate) {
-          return candidate.options.key === 'user' && (candidate.options.priority === undefined || candidate.options.priority === 0);
-        });
-        if (!entry) return;
-        var original = entry.component;
-        entry.component = ElementChipUserBubble;
-        return function () {
-          if (entry.component === ElementChipUserBubble) entry.component = original;
-        };
+        return ctx.slots.register({
+          name: 'conversation.chat.node',
+          key: 'user',
+          priority: -1,
+          locale: CHAT_NS
+        }, ElementChipUserBubble);
       });
     }
 
@@ -798,14 +798,20 @@ window.__ModuleLoader__.load({
     /**
      * Register the user-text rule and its keyed renderer.
      *
-     * Both are optional: without `uiConversation` the shadow renderer still
-     * chips the user's own messages, and without the slot the text simply keeps
-     * the raw token - never a half-rendered chip.
+     * On DSH 0.3.0+, the shipped `UserMessageNodeView` -> `UserStyleBubble` ->
+     * `UserContent` funnels every user-style bubble (durable history, steering,
+     * pending steering, submission echo, command rows) through the session-scoped
+     * `conversation.user.text` Factory. Registering this rule therefore chips
+     * element tokens everywhere while leaving `conversation.chat.node/user`
+     * untouched (preserving native `UserMessageBubble` styling, `loadImage`
+     * attachments, `user.before`, and `conversation.chat.user-actions`).
+     *
      * @param ctx - client root context.
+     * @returns true when the user-text pipeline is available and registered.
      */
     function registerUserTextRule(ctx) {
       var uiConversation = ctx.get('uiConversation');
-      if (uiConversation === undefined || uiConversation.userText === undefined) return;
+      if (uiConversation === undefined || uiConversation.userText === undefined) return false;
       ctx.effect(function () {
         return uiConversation.userText.register(createElementRule());
       }, 'dsh-element-chip: user text rule');
@@ -815,6 +821,7 @@ window.__ModuleLoader__.load({
           key: RULE_ID
         }, ElementTextNode);
       });
+      return true;
     }
 
     // -- plugin body -------------------------------------------------------
@@ -908,20 +915,24 @@ window.__ModuleLoader__.load({
         }, ElementChipWatcher);
       });
 
-      // History bubble: token -> chip (see registerHistoryRenderer).
+      // Prefer the shared `conversation.user.text` pipeline (DSH 0.3.0+): it
+      // chips durable history, steering, pending steering, submission echoes,
+      // and command rows without touching `conversation.chat.node/user` (so
+      // native UserMessageBubble, images, and user-actions like rewind stay
+      // intact). Fall back to shadowing `conversation.chat.node/user` ONLY on
+      // older hosts that lack `uiConversation.userText`.
+      var userTextRegistered = false;
       try {
-        registerHistoryRenderer(ctx);
+        userTextRegistered = registerUserTextRule(ctx) === true;
       } catch (error) {
-        console.error('[dsh-element-chip] history renderer not registered; history keeps the raw token:', error);
+        console.error('[dsh-element-chip] user text rule not registered:', error);
       }
-
-      // Every OTHER user-style bubble (steering, pending steering, submission
-      // echo, command rows) is drawn from `conversation.user.text` and never
-      // reaches the node slot above; the rule below chips those too.
-      try {
-        registerUserTextRule(ctx);
-      } catch (error) {
-        console.error('[dsh-element-chip] user text rule not registered; steering bubbles keep the raw token:', error);
+      if (!userTextRegistered) {
+        try {
+          registerHistoryRenderer(ctx);
+        } catch (error) {
+          console.error('[dsh-element-chip] history renderer not registered; history keeps the raw token:', error);
+        }
       }
     }
 
@@ -4094,6 +4105,7 @@ function createPlayer({ snapshots = {}, timeline = {}, mount, onState = null, on
         createRegistry: createRegistry,
         makeSource: makeSource,
         createElementRule: createElementRule,
+        applyElementChip: applyElementChip,
         TOKEN_PREFIX: TOKEN_PREFIX,
         TOKEN_CLOSE: TOKEN_CLOSE,
         SOURCE_NAME: SOURCE_NAME,
